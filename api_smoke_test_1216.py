@@ -32,9 +32,9 @@ authed.force_authenticate(user=user)
 p = Product.objects.order_by("id").first()
 check("data: has at least 1 product", p is not None, f"products={Product.objects.count()}")
 
-# 1. 未登录访问受保护接口 -> 403
+# 1. 未登录访问受保护接口 -> 401（JWT 认证带 WWW-Authenticate: Bearer，标准是 401）
 r = anon.get("/api/books/")
-check("anon GET /api/books/ -> 403", r.status_code == 403, f"got {r.status_code}")
+check("anon GET /api/books/ -> 401", r.status_code == 401, f"got {r.status_code}")
 
 # 2. 登录后图书列表分页结构
 r = authed.get("/api/books/")
@@ -71,7 +71,7 @@ if p:
 
 # 5. low-stock
 r = anon.get("/api/products/low-stock/")
-check("anon GET /api/products/low-stock/ -> 403", r.status_code == 403, f"got {r.status_code}")
+check("anon GET /api/products/low-stock/ -> 401", r.status_code == 401, f"got {r.status_code}")
 r = authed.get("/api/products/low-stock/")
 d = r.json() if r.status_code == 200 else None
 if r.status_code == 200 and isinstance(d, list):
@@ -96,7 +96,7 @@ else:
 if p:
     before = p.stock
     r = anon.post(f"/api/products/{p.id}/restock/", {"count": 2}, format="json")
-    check("anon POST restock -> 403", r.status_code == 403, f"got {r.status_code}")
+    check("anon POST restock -> 401", r.status_code == 401, f"got {r.status_code}")
     r = authed.post(f"/api/products/{p.id}/restock/", {"count": 2}, format="json")
     p.refresh_from_db()
     check("auth POST restock count=2 -> 200 & stock+2",
@@ -123,11 +123,32 @@ from api.models import Course  # noqa: E402
 c = Course.objects.order_by("id").first()
 if c:
     r = anon.post(f"/api/courses/{c.id}/discount/", {"rate": "0.9"}, format="json")
-    check("anon POST discount -> 403", r.status_code == 403, f"got {r.status_code}")
+    check("anon POST discount -> 401", r.status_code == 401, f"got {r.status_code}")
     r = authed.post(f"/api/courses/{c.id}/discount/", {"rate": "abc"}, format="json")
     check("auth POST discount rate=abc -> 400", r.status_code == 400, f"got {r.status_code}")
     r = authed.post(f"/api/courses/999999/discount/", {"rate": "0.9"}, format="json")
     check("auth POST discount unknown pk -> 404", r.status_code == 404, f"got {r.status_code}")
+
+# 9.5 JWT 认证链路（/api/token/ 换票 -> Bearer 访问 -> 续期）
+tok_client = APIClient()
+tok_client.defaults["HTTP_HOST"] = "localhost"
+r = tok_client.post("/api/token/", {"username": "mask", "password": "mask123456"}, format="json")
+d = r.json() if r.status_code == 200 else {}
+check("POST /api/token/ -> 200 access+refresh",
+      r.status_code == 200 and d.get("access") and d.get("refresh"), f"status={r.status_code}")
+access, refresh = d.get("access", ""), d.get("refresh", "")
+if access:
+    r = tok_client.get("/api/books/", HTTP_AUTHORIZATION=f"Bearer {access}")
+    check("Bearer access GET /api/books/ -> 200", r.status_code == 200, f"got {r.status_code}")
+    r = tok_client.get("/api/books/", HTTP_AUTHORIZATION="Bearer bad.token.here")
+    check("bad Bearer -> 401", r.status_code == 401, f"got {r.status_code}")
+if refresh:
+    r = tok_client.post("/api/token/refresh/", {"refresh": refresh}, format="json")
+    d = r.json() if r.status_code == 200 else {}
+    check("POST /api/token/refresh/ -> 200 new access",
+          r.status_code == 200 and d.get("access") and d.get("access") != access, f"status={r.status_code}")
+r = tok_client.post("/api/token/", {"username": "mask", "password": "wrong"}, format="json")
+check("POST /api/token/ wrong password -> 401", r.status_code == 401, f"got {r.status_code}")
 
 # 10. 404 兜底
 r = authed.get("/api/nope/")
