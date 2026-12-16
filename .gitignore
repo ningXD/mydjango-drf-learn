@@ -1,0 +1,18 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 虚拟环境（体积大，不进仓库；别人 clone 后自己建）
+venv/
+
+# 本地数据库（不要提交，数据与密码都在里面）
+db.sqlite3
+db.sqlite3-journal
+
+# 备份目录
+_backup_*/
+
+# IDE / 系统
+.idea/
+.vscode/
+*.log
