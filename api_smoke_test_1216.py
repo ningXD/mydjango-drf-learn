@@ -150,6 +150,72 @@ if refresh:
 r = tok_client.post("/api/token/", {"username": "mask", "password": "wrong"}, format="json")
 check("POST /api/token/ wrong password -> 401", r.status_code == 401, f"got {r.status_code}")
 
+# 9.6 阶段8：权限收口（全局 GroupModelPermissions）+ /api/me/ + 登录响应带角色/权限
+member = APIClient()
+member.defaults["HTTP_HOST"] = "localhost"
+
+# reader 登录：响应里带 roles / permissions
+r = member.post("/api/token/", {"username": "reader", "password": "reader123456"}, format="json")
+rd = r.json() if r.status_code == 200 else {}
+reader_access = rd.get("access", "")
+check("reader token: roles=[只读] & 6 permissions",
+      r.status_code == 200 and rd.get("roles") == ["只读"] and len(rd.get("permissions", [])) == 6,
+      f"status={r.status_code} roles={rd.get('roles')} perms={len(rd.get('permissions', []))}")
+
+# editor 登录：响应里带 roles / permissions
+r = member.post("/api/token/", {"username": "editor", "password": "editor123456"}, format="json")
+ed = r.json() if r.status_code == 200 else {}
+editor_access = ed.get("access", "")
+check("editor token: roles=[编辑] & 7 permissions",
+      r.status_code == 200 and "编辑" in ed.get("roles", []) and len(ed.get("permissions", [])) == 7,
+      f"status={r.status_code} roles={ed.get('roles')} perms={len(ed.get('permissions', []))}")
+
+# /api/me/
+r = member.get("/api/me/", HTTP_AUTHORIZATION=f"Bearer {reader_access}")
+d = r.json() if r.status_code == 200 else {}
+check("reader GET /api/me/ -> 200 + roles/permissions",
+      r.status_code == 200 and d.get("username") == "reader" and d.get("roles") == ["只读"]
+      and len(d.get("permissions", [])) == 6, f"status={r.status_code} keys={list(d)[:6]}")
+r = member.get("/api/me/")
+check("anon GET /api/me/ -> 401", r.status_code == 401, f"got {r.status_code}")
+
+# 读放开、写拦截（全局权限对其它 ViewSet 生效）
+r = member.get("/api/products/", HTTP_AUTHORIZATION=f"Bearer {reader_access}")
+check("reader GET /api/products/ -> 200", r.status_code == 200, f"got {r.status_code}")
+r = member.post("/api/products/", {"name": "权限测试商品", "brand": p.brand_id if p else 1,
+                                   "price": "10.00", "stock": 1}, format="json",
+                HTTP_AUTHORIZATION=f"Bearer {reader_access}")
+check("reader POST /api/products/ -> 403", r.status_code == 403, f"got {r.status_code}")
+
+# editor：商品可增改、不可删
+r = member.post("/api/products/", {"name": "阶段8测试商品", "brand": p.brand_id if p else 1,
+                                   "price": "10.00", "stock": 1, "is_on_sale": True}, format="json",
+                HTTP_AUTHORIZATION=f"Bearer {editor_access}")
+ed_new = r.json() if r.status_code == 201 else {}
+new_pid = ed_new.get("id")
+check("editor POST /api/products/ -> 201", r.status_code == 201 and new_pid, f"got {r.status_code}")
+if new_pid:
+    r = member.patch(f"/api/products/{new_pid}/", {"price": "12.50"}, format="json",
+                     HTTP_AUTHORIZATION=f"Bearer {editor_access}")
+    check("editor PATCH /api/products/{id}/ -> 200", r.status_code == 200, f"got {r.status_code}")
+    r = member.delete(f"/api/products/{new_pid}/", HTTP_AUTHORIZATION=f"Bearer {editor_access}")
+    check("editor DELETE /api/products/{id}/ -> 403", r.status_code == 403, f"got {r.status_code}")
+    Product.objects.filter(pk=new_pid).delete()  # 清理测试数据
+
+# 没在组里的模型：editor 连读课程都不行；reader 不能增分类
+r = member.get("/api/courses/", HTTP_AUTHORIZATION=f"Bearer {editor_access}")
+check("editor GET /api/courses/ -> 403 (无 view_course)", r.status_code == 403, f"got {r.status_code}")
+r = member.post("/api/categories/", {"name": "测试分类"}, format="json",
+                HTTP_AUTHORIZATION=f"Bearer {reader_access}")
+check("reader POST /api/categories/ -> 403", r.status_code == 403, f"got {r.status_code}")
+
+# 打折接口（APIView + 显式 IsAuthenticated）：reader 能过权限关（用非法 rate 验证 400，而非 403/500）
+if c:
+    r = member.post(f"/api/courses/{c.id}/discount/", {"rate": "abc"}, format="json",
+                    HTTP_AUTHORIZATION=f"Bearer {reader_access}")
+    check("reader POST discount rate=abc -> 400 (IsAuthenticated 生效，非 500)", r.status_code == 400,
+          f"got {r.status_code}")
+
 # 10. 404 兜底
 r = authed.get("/api/nope/")
 check("GET /api/nope/ -> 404", r.status_code == 404, f"got {r.status_code}")

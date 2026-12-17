@@ -3,6 +3,9 @@ from rest_framework import serializers
 # 导入当前 app 的模型（序列化器要绑定到某个模型上）
 from .models import Book, Brand, Course, Category, Product
 from .models import Author
+# simplejwt 的登录序列化器：自定义登录响应时拿它当父类
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+
 
 
 # 序列化器干两件事：① 把模型对象 → JSON（读出去）；② 校验前端传来的 JSON → 保存（写进来）
@@ -74,3 +77,14 @@ class ProductSerializer(serializers.ModelSerializer):  # 商品的序列化器
         if value < 0:                               # 小于 0 不行（0 是合法的，卖光了）
             raise serializers.ValidationError('库存不能为负')
         return value                                # 必须返回
+
+# ============== 登录返回角色 / 权限（simplejwt 自定义） ==============
+# 父类 TokenObtainPairSerializer 只返回 access、refresh；继承并覆写 validate，多塞 3 个字段
+class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
+    def validate(self, attrs):                      # attrs 是 {"username": ..., "password": ...}
+        data = super().validate(attrs)              # 让父类完成「校验账号密码 + 签发 access / refresh」
+        user = self.user                            # 校验通过后父类会把用户对象放在 self.user
+        data['username'] = user.username            # 附带用户名，前端欢迎页直接显示
+        data['roles'] = list(user.groups.values_list('name', flat=True))  # 所属组名 = 角色
+        data['permissions'] = sorted(user.get_all_permissions())          # 权限码清单
+        return data

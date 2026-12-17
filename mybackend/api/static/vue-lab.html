@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Vue 3 练习 · 图书列表</title>
+  <!-- 本地引入 Vue 3（全局构建版，带完整编译器），不用 npm、不用打包，浏览器直接跑 -->
+  <script src="/static/vendor/vue.global.js"></script>
+  <style>
+    body { font-family: "Microsoft YaHei", sans-serif; margin: 24px; color: #333; }
+    h1 { font-size: 20px; }
+    .bar { display: flex; gap: 8px; margin: 14px 0; align-items: center; }
+    input { padding: 6px 10px; width: 200px; }
+    button { padding: 6px 14px; cursor: pointer; }
+    table { border-collapse: collapse; width: 100%; max-width: 720px; }
+    th, td { border: 1px solid #ddd; padding: 8px 10px; text-align: left; }
+    th { background: #f5f7fa; }
+    .tip { color: #c00; }
+    .muted { color: #888; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <!-- Vue 挂载点：里面的 {{ }}、v-for、v-if 都由 Vue 接管 -->
+  <div id="app">
+    <h1>Vue 3 练习 · 图书列表</h1>
+
+    <!-- 顶部工具栏：输入框双向绑定 keyword；按钮触发 reload -->
+    <div class="bar">
+      <input v-model="keyword" placeholder="按书名/作者筛选" />
+      <button @click="reload">重新拉取接口</button>
+      <span class="muted">共 {{ books.length }} 条，筛出 {{ filtered.length }} 条</span>
+    </div>
+
+    <!-- v-if 条件渲染：加载中 / 报错 / 正常表格 -->
+    <p v-if="loading">加载中...</p>
+    <p v-else-if="message" class="tip">{{ message }}</p>
+    <table v-else>
+      <thead>
+        <tr><th>ID</th><th>书名</th><th>作者</th><th>价格</th><th>分类</th></tr>
+      </thead>
+      <tbody>
+        <!-- v-for 列表渲染：:key 必须唯一 -->
+        <tr v-for="b in filtered" :key="b.id">
+          <td>{{ b.id }}</td>
+          <td>{{ b.name }}</td>
+          <td>{{ b.author }}</td>
+          <td>￥{{ b.price }}</td>
+          <td>{{ b.category_name || '-' }}</td>
+        </tr>
+        <tr v-if="filtered.length === 0">
+          <td colspan="5" class="muted">没有匹配的图书</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    // 全局构建版把 Vue 挂在 window.Vue 上，按需解构出要用的 API
+    const { createApp, ref, computed, onMounted } = Vue;
+
+    createApp({
+      // setup：组件的逻辑区，返回的对象里的变量/函数模板里才能用
+      setup() {
+        const books = ref([]);       // 响应式数组，存接口返回的图书
+        const keyword = ref("");     // 搜索关键词（和输入框 v-model 绑定）
+        const loading = ref(false);  // 是否正在请求
+        const message = ref("");     // 错误提示
+
+        // 调 Django 接口：GET /api/books/?size=20
+        // 同源请求浏览器会自动带 Session Cookie —— 前提是先在 /admin/ 登录过
+        async function loadBooks() {
+          loading.value = true;
+          message.value = "";
+          try {
+            const res = await fetch("/api/books/?size=20");
+            if (res.status === 401 || res.status === 403) {
+              message.value = "未登录（" + res.status + "）→ 先在 /admin/ 登录，再刷新本页";
+              books.value = [];
+              return;
+            }
+            if (!res.ok) {
+              message.value = "请求失败：" + res.status;
+              books.value = [];
+              return;
+            }
+            const data = await res.json();
+            // DRF 分页结果是 { count, next, previous, results }
+            books.value = data.results || [];
+          } catch (e) {
+            message.value = "网络错误：" + e.message;
+          } finally {
+            loading.value = false;
+          }
+        }
+
+        function reload() {
+          loadBooks();
+        }
+
+        // 派生数据：keyword 或 books 变化时自动重算
+        const filtered = computed(() => {
+          const k = keyword.value.trim();
+          if (!k) return books.value;
+          return books.value.filter(
+            b => b.name.includes(k) || (b.author && b.author.includes(k))
+          );
+        });
+
+        // onMounted：页面渲染完自动执行一次
+        onMounted(loadBooks);
+
+        // 必须 return，模板里才能访问这些变量和函数
+        return { books, keyword, loading, message, filtered, reload };
+      }
+    }).mount("#app");   // 挂载到 id=app 的 div 上
+  </script>
+</body>
+</html>

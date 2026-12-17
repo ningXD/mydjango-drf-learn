@@ -127,10 +127,12 @@ REST_FRAMEWORK = {
         'rest_framework.filters.SearchFilter',                # ?search=关键词 模糊搜索
         'rest_framework.filters.OrderingFilter',              # ?ordering=字段 / -字段 排序
     ],
-    # 默认权限：必须登录才能访问；单个接口可用 permission_classes=[AllowAny] 覆盖
+    # 默认权限：按用户所属组的权限码校验（读 view_ / 增 add_ / 改 change_ / 删 delete_）
+    # 单个接口可用 permission_classes=[...] 覆盖（如 AllowAny、IsAuthenticated）
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.IsAuthenticated',
+        'api.permissions.GroupModelPermissions',
     ],
+
     # 认证方式（决定「怎么证明你是谁」）：JWT 排第一，Session 兜底
     # 带 Authorization: Bearer <access> 的请求走 JWT；DRF 调试页/admin 的登录态仍走 Session
     # 两者都没有 → 401（因为第一个认证器 JWT 提供了 WWW-Authenticate: Bearer 响应头）
